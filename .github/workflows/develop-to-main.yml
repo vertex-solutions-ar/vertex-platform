@@ -38,27 +38,20 @@ jobs:
           BRANCH="chore/sync-develop-to-main"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git checkout -B "$BRANCH" origin/main
 
           # Un PR develop→main no es mergeable: main no es ancestro de develop porque
-          # las promociones son squash. Se arma una rama desde main con el contenido de
-          # develop, que sí produce un squash limpio.
-          if git merge --no-commit --no-ff origin/develop >/dev/null 2>&1; then
-            echo "Merge sin conflictos."
-          else
-            echo "::notice::Merge con conflictos: se resuelve tomando el contenido de develop (main queda contenido-a-contenido con develop)."
-            CONFLICTED=$(git diff --name-only --diff-filter=U)
-            for f in $CONFLICTED; do git checkout --theirs -- "$f"; done
-            for f in $CONFLICTED; do git add -- "$f"; done
-          fi
+          # las promociones son squash. Se arma un commit sobre origin/main con el
+          # árbol exacto de origin/develop, evitando divergencias cuando main recibe
+          # commits directos no conflictivos (p. ej. bumps de Dependabot o hotfixes).
+          SYNC_COMMIT=$(git commit-tree origin/develop^{tree} -p origin/main -m "chore(release): sync develop into main")
+          git checkout -B "$BRANCH" "$SYNC_COMMIT"
 
           # Invariante: el árbol debe quedar idéntico a develop, o no se toca main.
-          if ! git diff --quiet origin/develop -- .; then
-            echo "::error::El merge no quedó idéntico a develop; se aborta para no romper main."
+          if ! git diff --quiet origin/develop HEAD -- .; then
+            echo "::error::El árbol resultante no quedó idéntico a develop; se aborta para no romper main."
             exit 1
           fi
 
-          git commit -q -m "chore(release): sync develop into main"
           git push --force-with-lease origin "$BRANCH"
 
           NUM=$(gh pr list --repo "$REPO" --base main --head "$BRANCH" --state open \
